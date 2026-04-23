@@ -82,6 +82,11 @@ export interface PaginatedResponse<T> {
 
 export interface SubmissionListFilters {
   status?: SubmissionStatus;
+  priority?: SubmissionPriority;
   brokerId?: string;
   companySearch?: string;
+  createdFrom?: string;   // YYYY-MM-DD
+  createdTo?: string;     // YYYY-MM-DD
+  hasDocuments?: 'true' | 'false';
+  hasNotes?: 'true' | 'false';
 }

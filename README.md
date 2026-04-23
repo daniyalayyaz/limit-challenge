@@ -133,3 +133,84 @@ Visit `http://localhost:3000/submissions` to start building.
 ## Optional Bonus
 
 Authentication, deployment, or extra tooling are not required but welcome if scope allows.
+
+---
+
+## Solution Notes (Daniyal Ayyaz)
+
+### How to Run
+
+**Backend**
+```bash
+cd backend
+uv venv --python 3.11        # or: python -m venv .venv
+source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_submissions
+python manage.py runserver
+```
+
+**Frontend**
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Visit `http://localhost:3000/submissions`.
+
+---
+
+### Approach
+
+**Backend**
+
+The three required viewsets (`SubmissionViewSet`, `BrokerViewSet`) were already registered; the work was in making the query layer correct and complete.
+
+- `SubmissionViewSet.get_queryset` branches on action: the list path annotates with three scalar `Subquery`s for the latest-note preview (author, body, created_at) plus `Count` annotations for document/note totals — all in a single database round-trip. The detail path uses `prefetch_related` for contacts, documents, and notes. `select_related("company", "broker", "owner")` sits on the base queryset to eliminate N+1 on every path.
+- `BrokerViewSet` has `pagination_class = None` so the frontend receives a plain array; there are only ~5 brokers and no pagination overhead is warranted.
+- `SubmissionFilterSet` implements all **eight** filters: `status` and `priority` (case-insensitive exact), `broker_id` (FK exact), `company_search` (company name `icontains`), `created_from` / `created_to` (date range on `created_at`), and `has_documents` / `has_notes` (boolean presence via `Count` annotation + threshold comparison).
+
+The project already ships `djangorestframework-camel-case`, which handles snake→camelCase conversion on both responses and request bodies transparently.
+
+**Frontend**
+
+- **URL as source of truth**: all filter state and the open drawer (`?id=X`) live in the URL. Deep-links, browser back/forward, and sharing a filtered or detail view all work without extra state management.
+- **Column-header filter UI**: clicking any filterable column header opens a `Popover` anchored to that cell. Selects close on selection; text and date inputs stay open. Active columns are highlighted indigo with a filled dot indicator.
+- **Drawer detail view**: row click sets `?id=X` and opens a right-side `Drawer` instead of navigating away — keeps the user in context. On mobile the drawer is full-width with a "← Back to list" button; on desktop (560 px) the backdrop closes it.
+- **Sticky header + viewport-filling table**: on desktop the table fills the remaining viewport height via a flex column layout, making maximum use of screen space. On mobile the layout reverts to natural scroll with a capped table height.
+- **Debounced company search**: a 400 ms debounce prevents a request per keystroke; local `useState` keeps the input responsive.
+- **React Query**: `useSubmissionsList` uses `placeholderData: keepPreviousData` so the table doesn't flash blank between pages. `staleTime: 5 min` for the list and `Infinity` for brokers avoids redundant refetches.
+- **Camelization**: the `api-client` response interceptor recursively camelizes keys as a safety net; it's a no-op since the backend renderer already camelizes, but it means the frontend is decoupled from that backend choice.
+- **States**: skeleton rows during loading, in-table empty state with a context-aware message, and an inline error banner with a retry button.
+
+### Tradeoffs & Assumptions
+
+| Decision | Rationale |
+|----------|-----------|
+| `Subquery` for latest note vs `prefetch_related` | Three scalar subqueries avoid fetching all notes just to trim to one per submission; adds three correlated subqueries but avoids a Python-side sort-and-slice across 25 rows |
+| `PageNumberPagination` (backend default) | Kept as-is; simpler URL param (`page=N`) vs `LimitOffsetPagination`; the frontend PAGE_SIZE constant matches the backend setting |
+| URL-synced filters + drawer state vs React state | URL sync adds a little complexity but enables shareable, bookmarkable filter states and deep-linkable detail drawers — essential for an ops tool used across a team |
+| Drawer over page navigation | Keeps filter/pagination context intact while viewing details; `?id=X` still allows direct links |
+| No date picker library | Used `<input type="date">` (native) to avoid adding `@mui/x-date-pickers` as a dependency; adequate for ops-internal use |
+| Shared `submission-utils.ts` | `STATUS_COLORS`, `STATUS_LABELS`, `PRIORITY_COLORS`, `formatDate`, `formatRelativeDate` extracted to avoid duplication between list page and drawer |
+
+### Stretch Goals Implemented
+
+- All four optional filters: `createdFrom`, `createdTo`, `hasDocuments`, `hasNotes` — both backend and frontend
+- **Priority filter** — 8th filter, backend (`iexact`) + frontend column-header popover
+- Latest note preview with tooltip on the list row
+- `keepPreviousData` on the list query for smooth pagination
+- `staleTime: Infinity` on the brokers query (they don't change)
+- Color-coded status and priority chips
+- **Column-header filter popovers** — data-table UX with sticky header and viewport-filling scroll
+- **Drawer detail view** — context-preserving, URL-synced, mobile-responsive
+- **Mobile responsive** — natural scroll on small screens, full-width drawer with back button
+- Backend test suite: 24 tests covering all 8 filters, pagination, computed fields, detail retrieval, and camelCase wire format (see `backend/submissions/tests/`)
+
+### Not Implemented
+
+- Authentication / authorization
+- Deployment configuration
+- Frontend tests (Playwright/Jest)

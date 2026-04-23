@@ -6,14 +6,15 @@ import { apiClient } from '@/lib/api-client';
 import { Broker } from '@/lib/types';
 
 async function fetchBrokers() {
-  const response = await apiClient.get<Broker[]>('/brokers/');
-  return response.data;
+  const { data } = await apiClient.get<Broker[]>('/brokers/');
+  return data;
 }
 
 export function useBrokerOptions() {
   return useQuery({
     queryKey: ['brokers'],
     queryFn: fetchBrokers,
-    enabled: false,
+    enabled: true,
+    staleTime: Infinity,
   });
 }
